@@ -59,8 +59,43 @@ const initiateFunding = async (req, res) => {
 
 // Monnify webhook — credit user on successful payment
 const monnifyWebhook = async (req, res) => {
+  const { eventType, eventData } = req.body || {};
+  const paymentReference = eventData?.paymentReference;
+
+  if (eventType === "SUCCESSFUL_TRANSACTION" && typeof paymentReference === "string" && paymentReference.startsWith("SV-ORDER-")) {
+    console.log("[MONNIFY] SV-ORDER detected:", paymentReference);
+
+    const sparkfoodUrl = process.env.SPARKFOOD_WEBHOOK_URL;
+    const sparkfoodSecret = process.env.SPARKFOOD_WEBHOOK_SECRET;
+
+    if (!sparkfoodUrl || !sparkfoodSecret) {
+      console.error("[MONNIFY] SparkFood forwarding failed: missing URL or secret");
+      return res.sendStatus(502);
+    }
+
+    try {
+      console.log("[MONNIFY] Forwarding SV-ORDER to SparkFood");
+      const sparkfoodResponse = await axios.post(
+        sparkfoodUrl,
+        { eventType, eventData },
+        {
+          headers: { "X-SparkFood-Webhook-Secret": sparkfoodSecret },
+          timeout: 10000,
+        }
+      );
+
+      const status = sparkfoodResponse.status;
+      console.log(`[MONNIFY] SparkFood webhook returned ${status}`);
+
+      if (status >= 200 && status < 300) return res.sendStatus(200);
+      return res.sendStatus(502);
+    } catch (e) {
+      console.error("[MONNIFY] SparkFood forwarding failed");
+      return res.sendStatus(502);
+    }
+  }
+
   res.sendStatus(200);
-  const { eventType, eventData } = req.body;
   if (eventType !== "SUCCESSFUL_TRANSACTION") return;
   if (!eventData?.customer?.email) return;
   try {
