@@ -2,6 +2,7 @@ const axios = require("axios");
 const bcrypt = require("bcrypt");
 const { v4: uuid } = require("uuid");
 const User = require("../Models/userModel");
+const AdminRefund = require("../Models/adminRefundModel");
 const Transaction = require("../Models/transactionModel");
 const Plan = require("../Models/planModel");
 const Settings = require("../Models/settingsModel");
@@ -157,17 +158,55 @@ const getTransactions = async (req, res) => {
 };
 
 const refundTransaction = async (req, res) => {
-  const { transactionId } = req.body;
+  const { transactionId, expectedStatus, nonDeliveryConfirmed } = req.body || {};
+  const processing = expectedStatus === "processing";
+  if (typeof transactionId !== "string" || !transactionId.trim() ||
+      !["success", "processing"].includes(expectedStatus) ||
+      (processing && nonDeliveryConfirmed !== true)) {
+    return res.status(400).json({ msg: "Review the transaction and confirm its status first." });
+  }
+  const conflict = () => res.status(409).json({
+    msg: "Refund unavailable. Check the latest status and any previous credits.",
+  });
   try {
-    const tx = await Transaction.findOne({ trans_Id: transactionId });
-    if (!tx) return res.status(404).json({ msg: "Transaction not found" });
-    if (tx.trans_Status === "refunded") return res.status(400).json({ msg: "Already refunded" });
-    await User.updateOne({ _id: tx.trans_By }, { $inc: { balance: tx.trans_amount } });
-    await Transaction.updateOne({ trans_Id: transactionId }, { $set: { trans_Status: "refunded", trans_profit: 0, trans_volume_ratio: 0 } });
-    await notify({ title: "Refund Issued", body: `₦${tx.trans_amount} refunded to ${tx.trans_UserName}`, type: "refund", userId: tx.trans_By });
-    res.status(200).json({ msg: "Transaction refunded" });
-  } catch (e) {
-    res.status(500).json({ msg: "Something went wrong" });
+    const tx = await Transaction.db.transaction(async session => {
+      const query = { trans_Id: transactionId, trans_Status: expectedStatus, refundConfirmed: { $ne: true } };
+      if (processing) {
+        // A receipt is created before the provider responds. Exclude fresh requests.
+        query.createdAt = { $lte: new Date(Date.now() - 5 * 60000) };
+        query.trans_Type = { $in: ["data", "airtime"] };
+        query.guestOrderId = null;
+      }
+      const receipt = await Transaction.findOne(query).session(session);
+      if (!receipt || !receipt.trans_By || !Number.isFinite(receipt.trans_amount) ||
+          receipt.trans_amount <= 0) return null;
+      const amount = receipt.trans_amount;
+      if (processing && (!Number.isFinite(receipt.balance_Before) ||
+          !Number.isFinite(receipt.balance_After) ||
+          Math.round((receipt.balance_Before - receipt.balance_After) * 100) !== Math.round(amount * 100))) {
+        return null;
+      }
+      const wallet = await User.findByIdAndUpdate(receipt.trans_By, { $inc: { balance: amount } },
+        { session, new: true, projection: { balance: 1 } });
+      if (!wallet) throw Error("Missing wallet");
+      await AdminRefund.create([{
+        _id: transactionId, admin: req.user.userId, wallet: receipt.trans_By,
+        previousStatus: expectedStatus, nonDeliveryConfirmed: processing,
+        amount, balanceAfter: wallet.balance,
+      }], { session });
+      receipt.trans_Status = "refunded";
+      receipt.refundConfirmed = true;
+      receipt.trans_profit = receipt.trans_volume_ratio = 0;
+      receipt.balance_After = wallet.balance;
+      return receipt.save({ session });
+    });
+    if (!tx) return conflict();
+    await notify({ title: "Refund Issued", body: "Refunded transaction " + tx.trans_Id,
+      type: "refund", userId: tx.trans_By });
+    return res.json({ msg: "Transaction refunded" });
+  } catch (error) {
+    if (error.code === 11000) return conflict();
+    return res.status(503).json({ msg: "Refund could not be confirmed. Refresh transaction history before taking further action." });
   }
 };
 

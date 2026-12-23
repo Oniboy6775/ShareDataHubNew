@@ -17,11 +17,17 @@ import TxDetails from '../../components/ui/TxDetails'
 
 const statusVariant = { success: 'success', failed: 'danger', processing: 'warning', pending: 'warning', refunded: 'info' }
 
+function canRefund(tx) {
+  return tx && !tx.refundConfirmed && (tx.trans_Status === 'success' ||
+    (tx.trans_Status === 'processing' && ['data', 'airtime'].includes(tx.trans_Type)))
+}
+
 export default function AdminTransactions() {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [filters, setFilters] = useState({ status: '', type: '', search: '', userName: '' })
   const [detail, setDetail] = useState(null)
+  const [confirmed, setConfirmed] = useState(false)
   const [refundModal, setRefundModal] = useState(null)
 
   const { data, isLoading, refetch, isFetching } = useQuery({
@@ -33,13 +39,20 @@ export default function AdminTransactions() {
 
   const { mutate: refund, isPending: refunding } = useMutation({
     mutationFn: adminService.refundTransaction,
+    retry: false,
+    networkMode: 'always',
     onSuccess: ({ data: d }) => {
       toast.success(d.msg || 'Refunded!')
       setRefundModal(null)
       setDetail(null)
-      qc.invalidateQueries(['admin-transactions'])
+      qc.invalidateQueries({ queryKey: ['admin-transactions'] })
     },
-    onError: (err) => toast.error(errMsg(err)),
+    onError: err => {
+      toast.error(errMsg(err))
+      setConfirmed(false)
+      setRefundModal(null)
+      refetch()
+    },
   })
 
   const txs = data?.transactions || []
@@ -50,8 +63,13 @@ export default function AdminTransactions() {
 
   const openRefund = (e, tx) => {
     e.stopPropagation()
+    setConfirmed(false)
+    setDetail(null)
     setRefundModal(tx)
   }
+
+  const processing = refundModal?.trans_Status === 'processing'
+  const fresh = processing && Date.now() - Date.parse(refundModal.createdAt) < 300000
 
   return (
     <div className="space-y-4">
@@ -122,8 +140,10 @@ export default function AdminTransactions() {
                       {tx.trans_Date || new Date(tx.createdAt).toLocaleString()}
                     </Table.Td>
                     <Table.Td>
-                      {tx.trans_Status === 'success' && (
-                        <Button size="sm" variant="danger" onClick={(e) => openRefund(e, tx)}>Refund</Button>
+                      {canRefund(tx) && (
+                        <Button size="sm" variant="danger" onClick={(e) => openRefund(e, tx)}>
+                          {tx.trans_Status === 'processing' ? 'Review & Refund' : 'Refund'}
+                        </Button>
                       )}
                     </Table.Td>
                   </Table.Row>
@@ -150,22 +170,43 @@ export default function AdminTransactions() {
         onClose={() => setDetail(null)}
         isAdmin
         footer={
-          detail?.trans_Status === 'success' ? (
-            <Button variant="danger" onClick={() => { setRefundModal(detail); setDetail(null) }}>
-              Refund this transaction
+          canRefund(detail) ? (
+            <Button variant="danger" onClick={e => openRefund(e, detail)}>
+              {detail.trans_Status === 'processing' ? 'Review & Refund' : 'Refund this transaction'}
             </Button>
           ) : null
         }
       />
 
-      <Modal open={!!refundModal} onClose={() => setRefundModal(null)} title="Confirm Refund">
+      <Modal open={!!refundModal} onClose={() => !refunding && setRefundModal(null)} title={processing ? 'Review processing purchase' : 'Confirm Refund'}>
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
             Refund <strong>{naira(refundModal?.trans_amount)}</strong> to <strong>{refundModal?.trans_UserName}</strong>?
           </p>
+          {processing && (
+            <>
+              <div className="rounded-xl bg-gray-50 p-3 text-sm space-y-1">
+                <p>{refundModal.trans_Network} {refundModal.trans_plan} ? {refundModal.phone_number}</p>
+                <p>{new Date(refundModal.createdAt).toLocaleString('en-NG', { timeZone: 'Africa/Lagos' })} WAT</p>
+                <p className="break-all font-mono text-xs">{refundModal.trans_Id}</p>
+              </div>
+              <p className="text-sm text-amber-800">
+                A wallet refund cannot cancel delivery. Check the provider and wallet history first.
+              </p>
+              {fresh ? <p className="text-sm">Wait five minutes from purchase before refunding.</p> : (
+                <label className="flex gap-2 text-sm items-start">
+                  <input type="checkbox" className="mt-1" checked={confirmed} disabled={refunding}
+                    onChange={e => setConfirmed(e.target.checked)} />
+                  I verified this purchase was not delivered and no refund or manual credit was issued.
+                </label>
+              )}
+            </>
+          )}
           <div className="flex gap-2 justify-end">
-            <Button variant="secondary" onClick={() => setRefundModal(null)}>Cancel</Button>
-            <Button variant="danger" loading={refunding} onClick={() => refund({ transactionId: refundModal?.trans_Id })}>
+            <Button variant="secondary" disabled={refunding} onClick={() => setRefundModal(null)}>Cancel</Button>
+            <Button variant="danger" loading={refunding} disabled={processing && (fresh || !confirmed)}
+              onClick={() => refund({ transactionId: refundModal.trans_Id,
+                expectedStatus: refundModal.trans_Status, nonDeliveryConfirmed: processing && confirmed })}>
               Confirm Refund
             </Button>
           </div>

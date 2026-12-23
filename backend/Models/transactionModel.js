@@ -11,6 +11,8 @@ const transactionSchema = new mongoose.Schema({
   trans_amount: { type: Number },
   balance_Before: { type: Number },
   balance_After: { type: Number },
+  refundConfirmed: Boolean,
+  guestOrderId: { type: mongoose.Schema.Types.ObjectId, select: false },
   trans_Status: { type: String, default: "pending" },
   trans_profit: { type: Number, default: 0 },
   trans_volume_ratio: { type: Number, default: 0 },

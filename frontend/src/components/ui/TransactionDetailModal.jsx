@@ -53,7 +53,7 @@ export default function TransactionDetailModal({ tx, onClose, isAdmin = false, f
             <Row label="Profit" value={`+${naira(tx.trans_profit)}`} className="text-green-600" />
           )}
           {balBefore && <Row label="Balance Before" value={balBefore} />}
-          {balAfter  && <Row label="Balance After"  value={balAfter}  />}
+          {balAfter  && <Row label={tx.refundConfirmed ? 'After Refund' : 'Balance After'}  value={balAfter}  />}
           <Row label="Date"         value={date} />
           {isAdmin && tx.apiResponse && (
             <Row label="API Response" value={tx.apiResponse} className="text-gray-600 text-xs font-normal" />
