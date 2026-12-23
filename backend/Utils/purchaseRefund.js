@@ -3,9 +3,9 @@ const User = require("../Models/userModel");
 const Refund = require("../Models/adminRefundModel");
 const notify = require("./notify");
 
-// Both paths use the same ledger and receipt. The audit document's _id is the
+// All refund paths use the same ledger and receipt. The audit document's _id is the
 // local transaction ID, so a duplicate insert aborts the entire wallet credit.
-async function credit(query, audit) {
+async function credit(query, audit, failure) {
   const tx = await Transaction.db.transaction(async session => {
     const receipt = await Transaction.findOne(query).session(session);
     if (!receipt || !receipt.trans_By || !Number.isFinite(receipt.trans_amount) ||
@@ -22,16 +22,19 @@ async function credit(query, audit) {
     if (!wallet) throw Error("Missing wallet");
     await Refund.create([{
       ...audit, _id: receipt.trans_Id, wallet: receipt.trans_By,
-      previousStatus: receipt.trans_Status, nonDeliveryConfirmed: processing,
+      previousStatus: receipt.trans_Status, nonDeliveryConfirmed: processing && !failure,
       amount, balanceAfter: wallet.balance,
     }], { session });
-    receipt.trans_Status = "refunded";
+    if (failure) {
+      receipt.set(failure);
+    }
+    receipt.trans_Status = failure ? "failed" : "refunded";
     receipt.refundConfirmed = true;
     receipt.trans_profit = receipt.trans_volume_ratio = 0;
     receipt.balance_After = wallet.balance;
     return receipt.save({ session });
   });
-  if (tx) await notify({ title: "Refund Issued", body: "Refunded transaction " + tx.trans_Id,
+  if (tx && !failure) await notify({ title: "Refund Issued", body: "Refunded transaction " + tx.trans_Id,
     type: "refund", userId: tx.trans_By });
   return tx;
 }
@@ -63,4 +66,14 @@ function refundVerified(tx, row) {
   }, { source: "provider", providerRef: tx.apiResponseId, providerStatus: row.trans_Status });
 }
 
-module.exports = { refundByAdmin, refundVerified };
+// A failed purchase keeps its failed status. Its wallet credit and the
+// balance shown on its receipt must commit together.
+function refundFailedPurchase(id, userId, amount, failure) {
+  return credit({
+    trans_Id: id, trans_By: userId, trans_amount: amount,
+    trans_Type: { $in: ["data", "airtime"] }, trans_Status: "processing",
+    refundConfirmed: { $ne: true },
+  }, { source: "purchase" }, failure);
+}
+
+module.exports = { refundByAdmin, refundVerified, refundFailedPurchase };

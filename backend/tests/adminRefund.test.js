@@ -33,10 +33,10 @@ function fixture(overrides = {}, failure) {
               (query.providerRefundEligible && ["providerRefundEligible", "trans_By", "trans_amount", "apiResponseId",
                 "providerCost", "providerAccount", "phone_number"].some(field => query[field] !== tx[field])) ||
               (query.guestOrderId === null && tx.guestOrderId)) return null;
-          return { ...tx, async save(options) {
+          return { ...tx, set(fields) { Object.assign(this, fields); }, async save(options) {
             assert.equal(options.session, session);
             if (failure === "receipt") throw Error("failed write");
-            const { save, ...updated } = this;
+            const { save, set, ...updated } = this;
             state.tx = updated;
             return updated;
           }};
@@ -80,7 +80,9 @@ function fixture(overrides = {}, failure) {
     trans_Status: "failed", trans_Id: "remote", trans_Type: "data",
     phone_number: "08000000000", trans_UserName: "provider-account", trans_amount: 270, ...row,
   });
-  return { state, refund, verified };
+  const decline = () => helper.exports.refundFailedPurchase("order-1", "buyer", 310,
+    { apiResponse: "Declined", apiResponseId: "remote" });
+  return { state, refund, verified, decline };
 }
 
 test("two admin submissions credit the stored amount once and record the actual balance", async () => {
@@ -174,3 +176,38 @@ for (const failure of ["wallet", "receipt", "duplicate"]) {
     assert.equal(state.audit, undefined);
   });
 }
+
+test("failed receipt displays the actual post-credit balance despite intervening activity", async () => {
+  const { state, decline, refund } = fixture();
+  await Promise.all([decline(), decline(), refund()]);
+  assert.equal(state.balance, 435);
+  assert.equal(state.tx.trans_Status, "failed");
+  assert.equal(state.tx.refundConfirmed, true);
+  assert.equal(state.tx.balance_After, 435);
+  assert.equal(state.tx.apiResponseId, "remote");
+  assert.equal(state.tx.trans_profit, 0);
+  assert.equal(state.audit.source, "purchase");
+});
+
+test("a failed receipt write cannot commit an unrecorded refund", async () => {
+  const { state, decline } = fixture({}, "receipt");
+  await assert.rejects(decline());
+  assert.equal(state.balance, 125);
+  assert.equal(state.audit, undefined);
+  assert.equal(state.tx.refundConfirmed, undefined);
+});
+
+test("old failed receipts hide temporary deductions without claiming an unverified refund", async () => {
+  const { receiptSummary } = await import("../../frontend/src/services/receipt.js");
+  for (const trans_Type of ["data", "airtime"]) {
+    const tx = { trans_Type, trans_Status: "failed", balance_Before: 98940.31, balance_After: 98525.31 };
+    const legacy = receiptSummary(tx);
+    assert.equal(legacy.balance, null);
+    assert.ok(!legacy.refunded);
+    assert.equal(receiptSummary({ ...tx, trans_Status: "processing" }).balance, 98525.31);
+    assert.equal(receiptSummary({ ...tx, trans_Status: "success" }).balance, 98525.31);
+    const corrected = receiptSummary({ ...tx, refundConfirmed: true, balance_After: 98940.31 });
+    assert.equal(corrected.balance, 98940.31);
+    assert.equal(corrected.refunded, true);
+  }
+});

@@ -6,6 +6,7 @@ const Plan = require("../Models/planModel");
 const Settings = require("../Models/settingsModel");
 const generateReceipt = require("../Utils/generateReceipt");
 const Transaction = require("../Models/transactionModel");
+const { refundFailedPurchase } = require("../Utils/purchaseRefund");
 const notify = require("../Utils/notify");
 
 // Optional metadata only. Never gate a purchase or refund on receipt shape.
@@ -18,6 +19,23 @@ function providerFields(response) {
   if (typeof account === "string" && account.length <= 128) fields.providerAccount = account;
   if (Number.isFinite(receipt.trans_amount)) fields.providerCost = receipt.trans_amount;
   return fields;
+}
+
+async function restoreDebit(id, userId, amount, receiptCreated, data) {
+  try {
+    if (!receiptCreated) {
+      // Receipt creation failed before any provider request.
+      const result = await User.updateOne({ _id: userId }, { $inc: { balance: amount } });
+      return result.modifiedCount === 1;
+    }
+    return await refundFailedPurchase(id, userId, amount, {
+      ...providerFields(data),
+      apiResponse: typeof data?.msg === "string" ? data.msg : "Failed",
+    });
+  } catch {
+    console.error("[purchase] Refund requires review", id);
+    return null;
+  }
 }
 
 const parseGB = (planName = "") => {
@@ -102,6 +120,7 @@ const buyData = async (req, res) => {
   let amountToCharge = 0;
   let transactionId = null;
   let balanceDeducted = false;
+  let receiptCreated = false;
 
   try {
     const user = await User.findById(userId);
@@ -151,6 +170,7 @@ const buyData = async (req, res) => {
       volumeRatio: parseGB(planInfo.planName),
     });
 
+    receiptCreated = true;
     const { data: mainRes } = await axios.post(
       `${url}/buy/data`,
       { plan, mobile_number, network },
@@ -161,6 +181,8 @@ const buyData = async (req, res) => {
       mainRes?.receipt?.trans_Status === "processing";
 
     if (success) {
+      // A local receipt error after provider acceptance is not a failed purchase.
+      balanceDeducted = false;
       await Transaction.updateOne(
         { trans_Id: transactionId },
         {
@@ -180,22 +202,10 @@ const buyData = async (req, res) => {
       }
       return result;
     } else {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      );
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            balance_After: user.balance,
-            trans_profit: 0,
-            ...providerFields(mainRes),
-            apiResponse: mainRes?.msg || "Failed",
-          },
-        },
-      );
+      // A later notification or response error must never issue another credit.
+      balanceDeducted = false;
+      const refunded = await restoreDebit(transactionId, userId, amountToCharge, receiptCreated, mainRes);
+      if (!refunded) return res.status(500).json({ msg: "Refund unconfirmed. Check transaction history." });
       await notify({
         title: "Purchase Failed",
         body: `Failed data purchase by ${user.userName} — ${
@@ -209,25 +219,9 @@ const buyData = async (req, res) => {
         .json({ msg: mainRes?.msg || "Transaction failed" });
     }
   } catch (error) {
-    console.error("[buyData]", error?.response?.data || error.message);
-    if (balanceDeducted) {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      ).catch(() => {});
-    }
-    if (transactionId) {
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            trans_profit: 0,
-            ...providerFields(error?.response?.data),
-            apiResponse: error?.response?.data?.msg || error.message || "Error",
-          },
-        },
-      ).catch(() => {});
+    console.error("[buyData] Purchase error", transactionId);
+    if (balanceDeducted && !await restoreDebit(transactionId, userId, amountToCharge, receiptCreated, error?.response?.data)) {
+      return res.status(500).json({ msg: "Refund unconfirmed. Check transaction history." });
     }
     return res
       .status(500)
@@ -245,6 +239,7 @@ const buyAirtime = async (req, res) => {
   let amountToCharge = 0;
   let transactionId = null;
   let balanceDeducted = false;
+  let receiptCreated = false;
 
   try {
     const user = await User.findById(userId);
@@ -284,6 +279,7 @@ const buyAirtime = async (req, res) => {
       type: "airtime",
     });
 
+    receiptCreated = true;
     const { data: mainRes } = await axios.post(
       `${url}/buy/airtime`,
       { mobile_number, amount, network },
@@ -294,6 +290,8 @@ const buyAirtime = async (req, res) => {
       mainRes?.receipt?.trans_Status === "processing";
 
     if (success) {
+      // A local receipt error after provider acceptance is not a failed purchase.
+      balanceDeducted = false;
       await Transaction.updateOne(
         { trans_Id: transactionId },
         { $set: { ...providerFields(mainRes), trans_Status: "success", apiResponse: mainRes.msg || "" } },
@@ -303,21 +301,10 @@ const buyAirtime = async (req, res) => {
         .status(200)
         .json({ msg: mainRes.msg || "Purchase successful", receipt });
     } else {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      );
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            trans_profit: 0,
-            ...providerFields(mainRes),
-            apiResponse: mainRes?.msg || "Failed",
-          },
-        },
-      );
+      // A later notification or response error must never issue another credit.
+      balanceDeducted = false;
+      const refunded = await restoreDebit(transactionId, userId, amountToCharge, receiptCreated, mainRes);
+      if (!refunded) return res.status(500).json({ msg: "Refund unconfirmed. Check transaction history." });
       await notify({
         title: "Purchase Failed",
         body: `Failed airtime purchase by ${user.userName} — ${
@@ -331,25 +318,9 @@ const buyAirtime = async (req, res) => {
         .json({ msg: mainRes?.msg || "Transaction failed" });
     }
   } catch (error) {
-    console.error("[buyAirtime]", error?.response?.data || error.message);
-    if (balanceDeducted) {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      ).catch(() => {});
-    }
-    if (transactionId) {
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            trans_profit: 0,
-            ...providerFields(error?.response?.data),
-            apiResponse: error?.response?.data?.msg || error.message || "Error",
-          },
-        },
-      ).catch(() => {});
+    console.error("[buyAirtime] Purchase error", transactionId);
+    if (balanceDeducted && !await restoreDebit(transactionId, userId, amountToCharge, receiptCreated, error?.response?.data)) {
+      return res.status(500).json({ msg: "Refund unconfirmed. Check transaction history." });
     }
     return res
       .status(500)

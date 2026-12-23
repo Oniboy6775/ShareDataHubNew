@@ -93,6 +93,12 @@ for (const type of ["data", "airtime"]) {
           findOne: async () => tx,
         },
         "../Utils/generateReceipt": async () => {},
+        "../Utils/purchaseRefund": {
+          refundFailedPurchase: async (id, userId, amount, fields) => {
+            deltas.push(amount);
+            return Object.assign(tx, fields, { trans_Status: "failed", refundConfirmed: true, balance_After: 1000 });
+          },
+        },
         "../Utils/notify": async () => {},
         axios: { post: async (url, payload, options) => {
           calls.push({ url, payload, options });
