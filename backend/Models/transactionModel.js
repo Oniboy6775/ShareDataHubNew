@@ -12,6 +12,7 @@ const transactionSchema = new mongoose.Schema({
   balance_Before: { type: Number },
   balance_After: { type: Number },
   refundConfirmed: Boolean,
+  providerRefundEligible: { type: Boolean, select: false },
   guestOrderId: { type: mongoose.Schema.Types.ObjectId, select: false },
   trans_Status: { type: String, default: "pending" },
   trans_profit: { type: Number, default: 0 },

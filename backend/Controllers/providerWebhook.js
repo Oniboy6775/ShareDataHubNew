@@ -1,10 +1,11 @@
 const Transaction = require("../Models/transactionModel");
+const { refundVerified } = require("../Utils/purchaseRefund");
 const { lookup } = require("./providerStatus");
 
 // Callbacks are unsigned. Treat the reference as a hint, never as settlement evidence.
 async function reconcile(ref) {
   const matches = await Transaction.find({ apiResponseId: ref })
-    .select("trans_Status trans_Type phone_number refundConfirmed +apiResponseId +providerAccount +providerCost")
+    .select("trans_Id trans_By trans_amount trans_Status trans_Type phone_number refundConfirmed +apiResponseId +providerAccount +providerCost +providerRefundEligible")
     .limit(2).lean();
   if (!matches.length) return "early";
   if (matches.length !== 1) return "ambiguous";
@@ -14,7 +15,18 @@ async function reconcile(ref) {
 
   const row = await lookup(tx);
   if (!row || row.trans_Status === "processing") return "unconfirmed";
-  if (row.trans_Status !== "success") return "review";
+  if (row.trans_Status !== "success") {
+    // The final callback can precede completion of the original purchase handler.
+    if (!tx.providerRefundEligible) return "unconfirmed";
+    try {
+      return await refundVerified(tx, row) ? "refunded" : "review";
+    } catch (error) {
+      // Never retry an uncertain financial write through the webhook queue.
+      if (error.code === 11000) return "ignored";
+      console.error("[provider webhook] Refund requires manual review", tx.trans_Id);
+      return "review";
+    }
+  }
 
   // An admin may have refunded this order while the history request was in flight.
   const result = await Transaction.updateOne({

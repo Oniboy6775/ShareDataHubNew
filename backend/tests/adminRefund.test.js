@@ -30,6 +30,8 @@ function fixture(overrides = {}, failure) {
               query.refundConfirmed.$ne === tx.refundConfirmed ||
               (query.createdAt && tx.createdAt > query.createdAt.$lte) ||
               (query.trans_Type && !query.trans_Type.$in.includes(tx.trans_Type)) ||
+              (query.providerRefundEligible && ["providerRefundEligible", "trans_By", "trans_amount", "apiResponseId",
+                "providerCost", "providerAccount", "phone_number"].some(field => query[field] !== tx[field])) ||
               (query.guestOrderId === null && tx.guestOrderId)) return null;
           return { ...tx, async save(options) {
             assert.equal(options.session, session);
@@ -58,8 +60,12 @@ function fixture(overrides = {}, failure) {
         state.audit = record;
       },
     },
-    "../Utils/notify": async () => {},
+    "./notify": async () => {},
   };
+  const helper = {};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../Utils/purchaseRefund"), "utf8"),
+    { module: helper, require: id => mocks[id] || {} });
+  mocks["../Utils/purchaseRefund"] = helper.exports;
   const mod = {};
   vm.runInNewContext(fs.readFileSync(require.resolve("../Controllers/adminController"), "utf8"),
     { module: mod, require: id => mocks[id] || {} });
@@ -70,7 +76,11 @@ function fixture(overrides = {}, failure) {
     } }, { status(n) { status = n; return this; }, json() {} });
     return status;
   }
-  return { state, refund };
+  const verified = (row = {}) => helper.exports.refundVerified({ ...state.tx }, {
+    trans_Status: "failed", trans_Id: "remote", trans_Type: "data",
+    phone_number: "08000000000", trans_UserName: "provider-account", trans_amount: 270, ...row,
+  });
+  return { state, refund, verified };
 }
 
 test("two admin submissions credit the stored amount once and record the actual balance", async () => {
@@ -110,3 +120,57 @@ test("successful transaction refund remains available", async () => {
   const { refund } = fixture({ trans_Status: "success" });
   assert.equal(await refund({ expectedStatus: "success", nonDeliveryConfirmed: false }), 200);
 });
+
+const eligible = {
+  _id: "receipt", apiResponseId: "remote", phone_number: "08000000000",
+  providerAccount: "provider-account", providerCost: 270, providerRefundEligible: true,
+};
+
+for (const status of ["failed", "refunded"]) {
+  test("verified " + status + " credits retail price once and records evidence", async () => {
+    const { state, verified } = fixture(eligible);
+    await Promise.all([verified({ trans_Status: status }), verified({ trans_Status: status })]);
+    assert.equal(state.balance, 435);
+    assert.equal(state.audit.source, "provider");
+    assert.equal(state.audit.amount, 310);
+    assert.equal(state.audit.providerRef, "remote");
+    assert.equal(state.audit.providerStatus, status);
+    assert.equal(state.tx.balance_After, 435);
+    assert.equal(state.tx.trans_Status, "refunded");
+    assert.equal(state.tx.refundConfirmed, true);
+    assert.equal(state.tx.trans_profit, 0);
+  });
+}
+for (const first of ["provider", "admin"]) {
+  test("concurrent refund requests share one credit when " + first + " wins", async () => {
+    const { state, verified, refund } = fixture(eligible);
+    await Promise.all(first === "provider" ? [verified(), refund()] : [refund(), verified()]);
+    assert.equal(state.balance, 435);
+    assert.equal(state.audit.source, first);
+  });
+}
+test("ineligible receipts and mismatched verification cannot credit a wallet", async () => {
+  for (const fields of [{ providerRefundEligible: false }, { guestOrderId: "guest" },
+    { providerAccount: "" }, { providerCost: 0 }, { refundConfirmed: true },
+    { balance_Before: 0 }, { trans_Status: "success" }, { trans_Type: "airtime" }]) {
+    const { state, verified } = fixture({ ...eligible, ...fields });
+    await verified();
+    assert.equal(state.balance, 125);
+  }
+  for (const row of [{ trans_Status: "processing" }, { trans_Status: "success" },
+    { trans_Id: "other" }, { trans_UserName: "other" }, { phone_number: "wrong" },
+    { trans_amount: 310 }, { trans_Type: "airtime" }]) {
+    const { state, verified } = fixture(eligible);
+    await verified(row);
+    assert.equal(state.balance, 125);
+  }
+});
+for (const failure of ["wallet", "receipt", "duplicate"]) {
+  test("provider refund rolls back on " + failure, async () => {
+    const { state, verified } = fixture(eligible, failure);
+    await assert.rejects(verified());
+    assert.equal(state.balance, 125);
+    assert.equal(state.tx.trans_Status, "processing");
+    assert.equal(state.audit, undefined);
+  });
+}

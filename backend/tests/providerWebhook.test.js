@@ -10,6 +10,12 @@ function fixture() {
     phone_number: tx.phone_number, trans_UserName: "account", trans_amount: 270 };
   const state = { tx, row, rows: [tx], writes: 0, reads: 0, events: [], timers: [] };
   const mocks = {
+    "../Utils/purchaseRefund": { refundVerified: async (_, verified) => {
+      state.refunds = (state.refunds || 0) + 1;
+      state.evidence = verified;
+      if (state.writeError) throw Error("unknown commit");
+      return true;
+    } },
     "../Models/transactionModel": {
       find(q) {
         assert.equal(q.apiResponseId, "provider-1");
@@ -132,4 +138,45 @@ test("invalid IDs and non-final notifications are ignored", () => {
   f.send({ trans_Status: "processing" });
   f.send({ trans_Type: "wallet" });
   assert.deepEqual(f.events, [200, 200, 200]);
+});
+
+test("uses only the authenticated history response as refund evidence", async () => {
+  const f = fixture();
+  f.tx.providerRefundEligible = true;
+  f.row.trans_Status = "failed";
+  f.send({ trans_Status: "refunded", trans_amount: 999999 });
+  await tick();
+  assert.equal(f.refunds, 1);
+  assert.equal(f.evidence.trans_Status, "failed");
+  assert.equal(f.evidence.trans_amount, 270);
+});
+test("forged failure cannot refund a verified successful purchase", async () => {
+  const f = fixture();
+  f.tx.providerRefundEligible = true;
+  f.send({ trans_Status: "failed" });
+  await tick();
+  assert.equal(f.refunds, undefined);
+  assert.equal(f.tx.trans_Status, "success");
+});
+test("callback arriving before eligibility waits and verifies again", async () => {
+  const f = fixture();
+  f.row.trans_Status = "refunded";
+  f.send();
+  await tick();
+  assert.equal(f.refunds, undefined);
+  f.tx.providerRefundEligible = true;
+  f.timers.shift()();
+  await tick();
+  assert.equal(f.refunds, 1);
+  assert.equal(f.reads, 2);
+});
+test("uncertain financial writes are not requeued", async () => {
+  const f = fixture();
+  f.row.trans_Status = "failed";
+  f.tx.providerRefundEligible = true;
+  f.writeError = true;
+  f.send();
+  await tick();
+  assert.equal(f.refunds, 1);
+  assert.equal(f.timers.length, 0);
 });

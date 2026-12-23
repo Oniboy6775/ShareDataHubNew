@@ -34,6 +34,7 @@ const getMainPlatformClient = async () => {
     throw new Error("Main platform not configured. Contact admin.");
   return {
     url: settings.mainPlatformUrl,
+    botWalletUserId: settings.botWalletUserId,
     headers: { Authorization: `Bearer ${settings.mainPlatformApiKey}` },
     commissionPerPlan: settings.commissionPerPlan || [],
   };
@@ -79,6 +80,18 @@ const creditReferralCommission = async (user, planId, amountToCharge) => {
   }
 };
 
+async function enableProviderRefund(transactionId) {
+  try {
+    await Transaction.updateOne({
+      trans_Id: transactionId, trans_Status: "processing", trans_Type: "data",
+      refundConfirmed: { $ne: true }, apiResponseId: { $gt: "" },
+      providerAccount: { $gt: "" }, providerCost: { $gt: 0 }, guestOrderId: null,
+    }, { $set: { providerRefundEligible: true } });
+  } catch {
+    console.error("[data] Automatic refund unavailable; review manually", transactionId);
+  }
+}
+
 const buyData = async (req, res) => {
   const { userId, userType } = req.user;
   const { plan, mobile_number, transactionPin } = req.body;
@@ -112,7 +125,7 @@ const buyData = async (req, res) => {
         .status(400)
         .json({ msg: "Insufficient balance. Kindly fund your wallet" });
 
-    const { url, headers } = await getMainPlatformClient();
+    const { url, headers, botWalletUserId } = await getMainPlatformClient();
     await User.updateOne(
       { _id: userId },
       { $inc: { balance: -amountToCharge } },
@@ -160,9 +173,12 @@ const buyData = async (req, res) => {
       );
       creditReferralCommission(user, planInfo.planId, amountToCharge);
       const receipt = await Transaction.findOne({ trans_Id: transactionId });
-      return res
-        .status(200)
-        .json({ msg: mainRes.msg || "Purchase successful", receipt });
+      const result = res.status(200).json({ msg: mainRes.msg || "Purchase successful", receipt });
+      // Only after sending the response: no metadata failure may enter the purchase refund path.
+      if (mainRes.receipt.trans_Status === "processing" && String(userId) !== botWalletUserId) {
+        enableProviderRefund(transactionId);
+      }
+      return result;
     } else {
       await User.updateOne(
         { _id: userId },
