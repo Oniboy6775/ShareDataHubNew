@@ -25,4 +25,7 @@ const transactionSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now, index: { expires: '90d' } },
 });
 
+// The webhook only looks up non-empty provider references.
+transactionSchema.index({ apiResponseId: 1 }, { partialFilterExpression: { apiResponseId: { $gt: "" } } });
+
 module.exports = mongoose.model("Transaction", transactionSchema);

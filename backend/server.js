@@ -13,6 +13,7 @@ app.use(express.json());
 app.use("/api/v1/auth", require("./Routes/authRoutes"));
 app.use("/api/v1/plans", require("./Routes/planRoutes"));
 app.use("/api/v1/buy", require("./Routes/purchaseRoutes"));
+app.post("/api/v1/webhook/datareloaded", require("./Controllers/providerWebhook").receive);
 app.use("/api/v1/webhook", require("./Routes/walletRoutes"));
 app.use("/api/v1/fundwallet", require("./Routes/walletRoutes"));
 app.use("/api/v1/admin", require("./Routes/adminRoutes"));
