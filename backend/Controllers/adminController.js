@@ -146,7 +146,7 @@ const getTransactions = async (req, res) => {
     if (type) query.trans_Type = type;
     if (userName) query.trans_UserName = new RegExp(userName, "i");
     else if (search) query.$or = [{ trans_UserName: new RegExp(search, "i") }, { phone_number: new RegExp(search, "i") }];
-    const txns = await Transaction.find(query)
+    const txns = await Transaction.find(query).select("+apiResponseId")
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(Number(limit));

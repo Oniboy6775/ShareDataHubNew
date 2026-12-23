@@ -8,6 +8,18 @@ const generateReceipt = require("../Utils/generateReceipt");
 const Transaction = require("../Models/transactionModel");
 const notify = require("../Utils/notify");
 
+// Optional metadata only. Never gate a purchase or refund on receipt shape.
+function providerFields(response) {
+  const receipt = response?.receipt;
+  const id = receipt?.trans_Id;
+  if (typeof id !== "string" || !id.trim() || id.length > 128) return {};
+  const fields = { apiResponseId: id.trim() };
+  const account = receipt.trans_UserName;
+  if (typeof account === "string" && account.length <= 128) fields.providerAccount = account;
+  if (Number.isFinite(receipt.trans_amount)) fields.providerCost = receipt.trans_amount;
+  return fields;
+}
+
 const parseGB = (planName = "") => {
   const mb = planName.match(/(\d+(?:\.\d+)?)\s*MB/i);
   if (mb) return parseFloat(mb[1]) / 1024;
@@ -141,6 +153,7 @@ const buyData = async (req, res) => {
         {
           $set: {
             trans_Status: mainRes.receipt?.trans_Status || "success",
+            ...providerFields(mainRes),
             apiResponse: mainRes.msg || "",
           },
         },
@@ -162,6 +175,7 @@ const buyData = async (req, res) => {
             trans_Status: "failed",
             balance_After: user.balance,
             trans_profit: 0,
+            ...providerFields(mainRes),
             apiResponse: mainRes?.msg || "Failed",
           },
         },
@@ -193,6 +207,7 @@ const buyData = async (req, res) => {
           $set: {
             trans_Status: "failed",
             trans_profit: 0,
+            ...providerFields(error?.response?.data),
             apiResponse: error?.response?.data?.msg || error.message || "Error",
           },
         },
@@ -265,7 +280,7 @@ const buyAirtime = async (req, res) => {
     if (success) {
       await Transaction.updateOne(
         { trans_Id: transactionId },
-        { $set: { trans_Status: "success", apiResponse: mainRes.msg || "" } },
+        { $set: { ...providerFields(mainRes), trans_Status: "success", apiResponse: mainRes.msg || "" } },
       );
       const receipt = await Transaction.findOne({ trans_Id: transactionId });
       return res
@@ -282,6 +297,7 @@ const buyAirtime = async (req, res) => {
           $set: {
             trans_Status: "failed",
             trans_profit: 0,
+            ...providerFields(mainRes),
             apiResponse: mainRes?.msg || "Failed",
           },
         },
@@ -313,6 +329,7 @@ const buyAirtime = async (req, res) => {
           $set: {
             trans_Status: "failed",
             trans_profit: 0,
+            ...providerFields(error?.response?.data),
             apiResponse: error?.response?.data?.msg || error.message || "Error",
           },
         },

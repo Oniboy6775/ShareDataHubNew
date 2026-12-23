@@ -31,6 +31,7 @@ router.post("/users/:id/reset-pin", resetUserPin);
 router.post("/users/:id/reset-password", resetUserPassword);
 
 router.get("/transactions", getTransactions);
+router.get("/transactions/:transactionId/provider-status", require("../Controllers/providerStatus"));
 router.post("/transactions/refund", refundTransaction);
 
 router.get("/plans", getAdminPlans);

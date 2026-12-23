@@ -17,6 +17,39 @@ import TxDetails from '../../components/ui/TxDetails'
 
 const statusVariant = { success: 'success', failed: 'danger', processing: 'warning', pending: 'warning', refunded: 'info' }
 
+function ProviderStatus({ tx }) {
+  const check = useMutation({
+    mutationFn: () => adminService.getProviderStatus(tx.trans_Id).then(r => r.data),
+    retry: false,
+    networkMode: 'always',
+  })
+  if (!['data', 'airtime'].includes(tx.trans_Type)) return null
+  if (!tx.apiResponseId) {
+    return <p className="text-sm text-amber-800">No saved provider reference. Review DataReloaded history manually.</p>
+  }
+  return (
+    <section className="rounded-xl bg-gray-50 p-3 space-y-2 text-sm">
+      <p className="text-gray-500">DataReloaded reference</p>
+      <p className="font-mono text-xs break-all">{tx.apiResponseId}</p>
+      <Button variant="outline" className="w-full" loading={check.isPending} onClick={() => check.mutate()}>
+        Check Provider Status
+      </Button>
+      <div aria-live="polite">
+        {check.isError && <p className="text-amber-800">{errMsg(check.error)}</p>}
+        {check.isSuccess && (
+          <>
+            <p>Provider status <strong className="capitalize">{check.data.status}</strong></p>
+            <p className="text-xs text-gray-600">
+              Checked {new Date(check.data.checkedAt).toLocaleString('en-NG', { timeZone: 'Africa/Lagos' })} WAT
+            </p>
+            <p className="mt-1 text-xs">This check leaves the ShareDataHub status and wallet unchanged.</p>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
 function canRefund(tx) {
   return tx && !tx.refundConfirmed && (tx.trans_Status === 'success' ||
     (tx.trans_Status === 'processing' && ['data', 'airtime'].includes(tx.trans_Type)))
@@ -170,11 +203,16 @@ export default function AdminTransactions() {
         onClose={() => setDetail(null)}
         isAdmin
         footer={
-          canRefund(detail) ? (
-            <Button variant="danger" onClick={e => openRefund(e, detail)}>
-              {detail.trans_Status === 'processing' ? 'Review & Refund' : 'Refund this transaction'}
-            </Button>
-          ) : null
+          detail && (
+            <div className="w-full space-y-4">
+              <ProviderStatus key={detail.trans_Id} tx={detail} />
+              {canRefund(detail) && (
+                <Button variant="danger" onClick={e => openRefund(e, detail)}>
+                  {detail.trans_Status === 'processing' ? 'Review & Refund' : 'Refund this transaction'}
+                </Button>
+              )}
+            </div>
+          )
         }
       />
 
