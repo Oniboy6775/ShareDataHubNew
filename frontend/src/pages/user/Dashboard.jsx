@@ -12,6 +12,16 @@ import Spinner from '../../components/ui/Spinner'
 import { Wifi, Phone, Zap, Tv, CreditCard, List, Copy, Building2, Database } from 'lucide-react'
 import toast from 'react-hot-toast'
 
+function MetricValue({ value }) {
+  // Fit the full number in its own column, including currency and decimal places.
+  return (
+    <p className="mt-1 font-bold tabular-nums tracking-tight text-gray-900 [overflow-wrap:anywhere]"
+      style={{ fontSize: `clamp(0.75rem, ${165 / value.length}cqi, 1.5rem)` }}>
+      {value}
+    </p>
+  )
+}
+
 const statusVariant = { success: 'success', failed: 'danger', processing: 'warning', pending: 'warning', refunded: 'info' }
 
 const quickLinks = [
@@ -174,37 +184,33 @@ export default function Dashboard() {
         <p className="text-sm text-gray-500 mt-0.5">Here's what's happening with your account today.</p>
       </div>
       <AppControls />
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <Card className="p-5">
-          <p className="text-sm text-gray-500 mb-1">Wallet Balance</p>
-          <p className="text-3xl font-bold text-gray-900">{naira(user?.balance ?? 0)}</p>
-          <Link to="/fund-wallet" className="mt-3 inline-block text-xs text-primary font-medium hover:underline">
+      <Card className="grid grid-cols-[1.5fr_1fr_1.15fr] sm:grid-cols-3 divide-x divide-gray-100">
+        <div className="min-w-0 px-2 py-3 sm:p-5 [container-type:inline-size]">
+          <p className="text-xs sm:text-sm font-medium text-gray-500">
+            Wallet <span className="block sm:inline">Balance</span>
+          </p>
+          <MetricValue value={naira(user?.balance ?? 0)} />
+          <Link to="/fund-wallet" className="mt-1 inline-block py-1 text-xs text-primary font-medium hover:underline">
             + Add funds
           </Link>
-        </Card>
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500 mb-1">GB Sold Today</p>
-              <p className="text-2xl font-bold text-gray-900">{((statsData?.gbSoldToday ?? 0)).toFixed(2)} GB</p>
+        </div>
+        {[
+          { period: 'Today', amount: statsData?.gbSoldToday, color: 'bg-purple-50 text-purple-600' },
+          { period: 'This Month', amount: statsData?.gbSoldThisMonth, color: 'bg-emerald-50 text-emerald-600' },
+        ].map(({ period, amount, color }) => (
+          <div key={period} className="min-w-0 flex items-start gap-2 px-2 py-3 sm:p-5">
+            <div className="flex-1 min-w-0 [container-type:inline-size]">
+              <p className="text-xs sm:text-sm font-medium text-gray-500">
+                GB Sold <span className="block sm:inline">{period}</span>
+              </p>
+              <MetricValue value={(amount ?? 0).toFixed(2)} />
             </div>
-            <div className="h-11 w-11 rounded-xl flex items-center justify-center bg-purple-50 text-purple-600">
+            <div className={`hidden xl:flex h-11 w-11 rounded-xl items-center justify-center ${color}`}>
               <Database size={20} />
             </div>
           </div>
-        </Card>
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500 mb-1">GB Sold This Month</p>
-              <p className="text-2xl font-bold text-gray-900">{((statsData?.gbSoldThisMonth ?? 0)).toFixed(2)} GB</p>
-            </div>
-            <div className="h-11 w-11 rounded-xl flex items-center justify-center bg-emerald-50 text-emerald-600">
-              <Database size={20} />
-            </div>
-          </div>
-        </Card>
-      </div>
+        ))}
+      </Card>
 
       <Card>
         <Card.Header>Quick Actions</Card.Header>
