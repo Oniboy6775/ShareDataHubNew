@@ -1,3 +1,4 @@
+import { receiptSummary } from '../../services/receipt'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -96,6 +97,7 @@ export default function AdminTransactions() {
               </Table.Head>
               <Table.Body>
                 {txs.map(tx => {
+                  const summary = receiptSummary(tx)
                   const rowBg =
                     tx.trans_Status === 'failed'     ? 'bg-red-50' :
                     tx.trans_Status === 'processing' ? 'bg-yellow-50' :
@@ -106,7 +108,7 @@ export default function AdminTransactions() {
                     className={`cursor-pointer ${rowBg}`}
                     onClick={() => setDetail(tx)}
                   >
-                    <Table.Td className="font-semibold text-gray-700">{tx.balance_After != null ? naira(tx.balance_After) : '—'}</Table.Td>
+                    <Table.Td className="font-semibold text-gray-700">{summary.balance != null ? naira(summary.balance) : '—'}</Table.Td>
                     <Table.Td className="text-sm">{tx.trans_UserName}</Table.Td>
                     <Table.Td>
                       <Badge variant={statusVariant[tx.trans_Status] || 'default'}>
@@ -114,7 +116,12 @@ export default function AdminTransactions() {
                       </Badge>
                     </Table.Td>
                     <Table.Td><TxDetails tx={tx} /></Table.Td>
-                    <Table.Td className="font-medium">{naira(tx.trans_amount)}</Table.Td>
+                    <Table.Td className="font-medium">
+                      {naira(tx.trans_amount)}
+                      {summary.note && (
+                        <div className="text-xs text-gray-600">{summary.note}</div>
+                      )}
+                    </Table.Td>
                     <Table.Td className={tx.trans_profit > 0 ? 'text-green-600 font-medium text-sm' : 'text-gray-400 text-sm'}>
                       {tx.trans_profit > 0 ? naira(tx.trans_profit) : tx.trans_Status === 'success' ? naira(0) : '—'}
                     </Table.Td>

@@ -1,3 +1,4 @@
+import { receiptSummary } from '../../services/receipt'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { authService } from '../../services/auth.service'
@@ -73,19 +74,25 @@ export default function Transactions() {
               </Table.Head>
               <Table.Body>
                 {txs.map(tx => {
+                  const summary = receiptSummary(tx)
                   const rowBg =
                     tx.trans_Status === 'failed'     ? 'bg-red-50' :
                     tx.trans_Status === 'processing' ? 'bg-yellow-50' :
                     tx.trans_Status === 'pending'    ? 'bg-yellow-50' : ''
                   return (
                   <Table.Row key={tx._id} className={`cursor-pointer ${rowBg}`} onClick={() => setDetail(tx)}>
-                    <Table.Td className="font-semibold text-gray-700">{tx.balance_After != null ? naira(tx.balance_After) : '—'}</Table.Td>
+                    <Table.Td className="font-semibold text-gray-700">{summary.balance != null ? naira(summary.balance) : '—'}</Table.Td>
                     <Table.Td>
                       <Badge variant={statusVariant[tx.trans_Status] || 'default'}>{tx.trans_Status}</Badge>
                     </Table.Td>
                     <Table.Td><TxDetails tx={tx} /></Table.Td>
                     <Table.Td className="text-xs text-gray-500">{tx.phone_number || '—'}</Table.Td>
-                    <Table.Td className="font-medium">{naira(tx.trans_amount)}</Table.Td>
+                    <Table.Td className="font-medium">
+                      {naira(tx.trans_amount)}
+                      {summary.note && (
+                        <div className="text-xs text-gray-600">{summary.note}</div>
+                      )}
+                    </Table.Td>
                     <Table.Td className="text-xs text-gray-500 whitespace-nowrap">
                       {tx.trans_Date || new Date(tx.createdAt).toLocaleString()}
                     </Table.Td>

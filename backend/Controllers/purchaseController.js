@@ -67,6 +67,34 @@ const creditReferralCommission = async (user, planId, amountToCharge) => {
   }
 };
 
+// Capture the balance at the credit itself, even if another purchase intervened.
+const recordFailedPurchase = async (userId, amount, transactionId, message) => {
+  let wallet;
+  try {
+    wallet = await User.findOneAndUpdate(
+      { _id: userId },
+      { $inc: { balance: amount } },
+      { new: true, projection: { balance: 1 } },
+    );
+  } catch {
+    // A lost acknowledgement does not establish whether the credit was applied.
+    console.error("[purchase] Wallet credit unconfirmed", transactionId);
+  }
+  if (!transactionId) return;
+  await Transaction.updateOne(
+    { trans_Id: transactionId },
+    {
+      $set: {
+        trans_Status: "failed",
+        balance_After: wallet?.balance ?? null,
+        refundConfirmed: wallet?.balance != null,
+        trans_profit: 0,
+        apiResponse: message,
+      },
+    },
+  );
+};
+
 const buyData = async (req, res) => {
   const { userId, userType } = req.user;
   const { plan, mobile_number, transactionPin } = req.body;
@@ -151,21 +179,9 @@ const buyData = async (req, res) => {
         .status(200)
         .json({ msg: mainRes.msg || "Purchase successful", receipt });
     } else {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      );
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            balance_After: user.balance,
-            trans_profit: 0,
-            apiResponse: mainRes?.msg || "Failed",
-          },
-        },
-      );
+      // Never issue a second credit if receipt persistence or notification fails.
+      balanceDeducted = false;
+      await recordFailedPurchase(userId, amountToCharge, transactionId, mainRes?.msg || "Failed");
       await notify({
         title: "Purchase Failed",
         body: `Failed data purchase by ${user.userName} — ${
@@ -181,22 +197,10 @@ const buyData = async (req, res) => {
   } catch (error) {
     console.error("[buyData]", error?.response?.data || error.message);
     if (balanceDeducted) {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      ).catch(() => {});
-    }
-    if (transactionId) {
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            trans_profit: 0,
-            apiResponse: error?.response?.data?.msg || error.message || "Error",
-          },
-        },
-      ).catch(() => {});
+      await recordFailedPurchase(
+        userId, amountToCharge, transactionId,
+        error?.response?.data?.msg || error.message || "Error",
+      ).catch(() => console.error("[purchase] Receipt update failed", transactionId));
     }
     return res
       .status(500)
@@ -272,20 +276,9 @@ const buyAirtime = async (req, res) => {
         .status(200)
         .json({ msg: mainRes.msg || "Purchase successful", receipt });
     } else {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      );
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            trans_profit: 0,
-            apiResponse: mainRes?.msg || "Failed",
-          },
-        },
-      );
+      // Never issue a second credit if receipt persistence or notification fails.
+      balanceDeducted = false;
+      await recordFailedPurchase(userId, amountToCharge, transactionId, mainRes?.msg || "Failed");
       await notify({
         title: "Purchase Failed",
         body: `Failed airtime purchase by ${user.userName} — ${
@@ -301,22 +294,10 @@ const buyAirtime = async (req, res) => {
   } catch (error) {
     console.error("[buyAirtime]", error?.response?.data || error.message);
     if (balanceDeducted) {
-      await User.updateOne(
-        { _id: userId },
-        { $inc: { balance: amountToCharge } },
-      ).catch(() => {});
-    }
-    if (transactionId) {
-      await Transaction.updateOne(
-        { trans_Id: transactionId },
-        {
-          $set: {
-            trans_Status: "failed",
-            trans_profit: 0,
-            apiResponse: error?.response?.data?.msg || error.message || "Error",
-          },
-        },
-      ).catch(() => {});
+      await recordFailedPurchase(
+        userId, amountToCharge, transactionId,
+        error?.response?.data?.msg || error.message || "Error",
+      ).catch(() => console.error("[purchase] Receipt update failed", transactionId));
     }
     return res
       .status(500)
