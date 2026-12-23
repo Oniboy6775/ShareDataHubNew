@@ -8,7 +8,6 @@ export const adminService = {
   debitUser: (d) => api.post("/admin/users/debit", d),
   setSpecialPricing: (id, d) => api.patch(`/admin/users/${id}/special-pricing`, d),
   getTransactions: (p) => api.get("/admin/transactions", { params: p }),
-  recheckTransaction: (transactionId) => api.post("/admin/transactions/recheck", { transactionId }),
   refundTransaction: (d) => api.post("/admin/transactions/refund", d),
   getPlans: () => api.get("/admin/plans"),
   updatePlan: (id, d) => api.patch(`/admin/plans/${id}`, d),

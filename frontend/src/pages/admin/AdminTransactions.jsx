@@ -1,4 +1,3 @@
-import { receiptSummary } from '../../services/receipt'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -30,16 +29,6 @@ export default function AdminTransactions() {
     queryFn: () => adminService.getTransactions({ page, limit: 20, ...filters }).then(r => r.data),
     keepPreviousData: true,
     refetchInterval: 30_000,
-  })
-
-  const { mutate: recheck, isPending: checking } = useMutation({
-    mutationFn: adminService.recheckTransaction,
-    onSuccess: ({ data }) => {
-      toast(data.msg)
-      setDetail(null)
-      qc.invalidateQueries({ queryKey: ['admin-transactions'] })
-    },
-    onError: err => toast.error(errMsg(err)),
   })
 
   const { mutate: refund, isPending: refunding } = useMutation({
@@ -107,7 +96,6 @@ export default function AdminTransactions() {
               </Table.Head>
               <Table.Body>
                 {txs.map(tx => {
-                  const summary = receiptSummary(tx)
                   const rowBg =
                     tx.trans_Status === 'failed'     ? 'bg-red-50' :
                     tx.trans_Status === 'processing' ? 'bg-yellow-50' :
@@ -118,7 +106,7 @@ export default function AdminTransactions() {
                     className={`cursor-pointer ${rowBg}`}
                     onClick={() => setDetail(tx)}
                   >
-                    <Table.Td className="font-semibold text-gray-700">{summary.balance != null ? naira(summary.balance) : '—'}</Table.Td>
+                    <Table.Td className="font-semibold text-gray-700">{tx.balance_After != null ? naira(tx.balance_After) : '—'}</Table.Td>
                     <Table.Td className="text-sm">{tx.trans_UserName}</Table.Td>
                     <Table.Td>
                       <Badge variant={statusVariant[tx.trans_Status] || 'default'}>
@@ -126,12 +114,7 @@ export default function AdminTransactions() {
                       </Badge>
                     </Table.Td>
                     <Table.Td><TxDetails tx={tx} /></Table.Td>
-                    <Table.Td className="font-medium">
-                      {naira(tx.trans_amount)}
-                      {summary.note && (
-                        <div className="text-xs text-gray-600">{summary.note}</div>
-                      )}
-                    </Table.Td>
+                    <Table.Td className="font-medium">{naira(tx.trans_amount)}</Table.Td>
                     <Table.Td className={tx.trans_profit > 0 ? 'text-green-600 font-medium text-sm' : 'text-gray-400 text-sm'}>
                       {tx.trans_profit > 0 ? naira(tx.trans_profit) : tx.trans_Status === 'success' ? naira(0) : '—'}
                     </Table.Td>
@@ -167,11 +150,7 @@ export default function AdminTransactions() {
         onClose={() => setDetail(null)}
         isAdmin
         footer={
-          detail?.trans_Type === 'data' && detail.trans_Status === 'processing' ? (
-            detail.apiResponseId
-              ? <Button loading={checking} onClick={() => recheck(detail.trans_Id)}>Recheck Status</Button>
-              : <span className="text-sm text-amber-700">No provider reference. Review manually.</span>
-          ) : detail?.trans_Status === 'success' ? (
+          detail?.trans_Status === 'success' ? (
             <Button variant="danger" onClick={() => { setRefundModal(detail); setDetail(null) }}>
               Refund this transaction
             </Button>

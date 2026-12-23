@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../../context/AuthContext'
@@ -6,7 +6,6 @@ import { useTheme } from '../../context/ThemeContext'
 import { authService } from '../../services/auth.service'
 import { naira } from '../../services/api'
 import Card from '../../components/ui/Card'
-import AppControls from '../../components/AppControls'
 import Badge from '../../components/ui/Badge'
 import Spinner from '../../components/ui/Spinner'
 import { Wifi, Phone, Zap, Tv, CreditCard, List, Copy, Building2, Database } from 'lucide-react'
@@ -153,15 +152,11 @@ export default function Dashboard() {
   const { user, setUser } = useAuth()
   const theme = useTheme()
 
-  const { data: profile } = useQuery({
-    queryKey: ['dashboard-profile', user._id],
+  const { data: txData, isLoading } = useQuery({
+    queryKey: ['recent-transactions'],
     queryFn: () => authService.getProfile().then(r => r.data),
-    staleTime: 0,
-    gcTime: 0,
+    onSuccess: (d) => setUser(d.user),
   })
-  useEffect(() => {
-    if (profile?.user?._id === user._id) setUser(profile.user)
-  }, [profile, setUser, user._id])
 
   const { data: statsData } = useQuery({
     queryKey: ['user-stats'],
@@ -177,7 +172,6 @@ export default function Dashboard() {
         <h1 className="text-2xl font-bold text-gray-900">Welcome back, {user?.userName} 👋</h1>
         <p className="text-sm text-gray-500 mt-0.5">Here's what's happening with your account today.</p>
       </div>
-      <AppControls />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <Card className="p-5">
           <p className="text-sm text-gray-500 mb-1">Wallet Balance</p>

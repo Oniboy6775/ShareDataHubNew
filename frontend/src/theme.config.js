@@ -4,7 +4,7 @@
 // Fallbacks below are used when no env var is set.
 // ─────────────────────────────────────────────────────────────────────────────
 const theme = {
-  siteName:        import.meta.env.VITE_SITE_NAME        || "ShareDataHub",
+  siteName:        import.meta.env.VITE_SITE_NAME        || "DataHub Affiliate",
   logo:            import.meta.env.VITE_LOGO_PATH        || null,
   supportWhatsapp: import.meta.env.VITE_SUPPORT_WHATSAPP || "2348000000000",
 

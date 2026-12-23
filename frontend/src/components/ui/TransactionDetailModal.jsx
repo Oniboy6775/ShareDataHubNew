@@ -1,4 +1,3 @@
-import { receiptSummary } from '../../services/receipt'
 import Modal from './Modal'
 import Badge from './Badge'
 import { naira } from '../../services/api'
@@ -31,8 +30,7 @@ export default function TransactionDetailModal({ tx, onClose, isAdmin = false, f
       : '—'
 
   const balBefore = tx.balance_Before != null ? naira(tx.balance_Before) : null
-  const summary = receiptSummary(tx)
-  const balAfter = summary.balance != null ? naira(summary.balance) : null
+  const balAfter  = tx.balance_After  != null ? naira(tx.balance_After)  : null
 
   return (
     <Modal open={!!tx} onClose={onClose} title="Transaction Details" size="sm">
@@ -50,9 +48,7 @@ export default function TransactionDetailModal({ tx, onClose, isAdmin = false, f
           <Row label="Type"         value={tx.trans_Type}    className="capitalize" />
           <Row label="Network"      value={tx.trans_Network} />
           <Row label="Phone / Ref"  value={tx.phone_number}  />
-          <Row label={summary.failed ? 'Attempted Amount' : 'Amount'}       value={naira(tx.trans_amount)} className="text-gray-900 font-bold" />
-          {summary.note && <Row label="Wallet" value={summary.note} />}
-          {summary.refunded && <Row label="Net Charge" value={naira(0)} />}
+          <Row label="Amount"       value={naira(tx.trans_amount)} className="text-gray-900 font-bold" />
           {isAdmin && tx.trans_profit > 0 && (
             <Row label="Profit" value={`+${naira(tx.trans_profit)}`} className="text-green-600" />
           )}

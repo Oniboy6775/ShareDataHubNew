@@ -159,21 +159,11 @@ const getTransactions = async (req, res) => {
 const refundTransaction = async (req, res) => {
   const { transactionId } = req.body;
   try {
-    if (typeof transactionId !== "string") return res.status(400).json({ msg: "Invalid reference" });
-    const tx = await Transaction.db.transaction(async session => {
-      const claimed = await Transaction.findOneAndUpdate(
-        { trans_Id: transactionId, trans_Status: "success", refundConfirmed: { $ne: true } },
-        { $set: { trans_Status: "refunded", trans_profit: 0, trans_volume_ratio: 0 } },
-        { session, new: true });
-      if (!claimed) return;
-      const wallet = await User.findByIdAndUpdate(claimed.trans_By,
-        { $inc: { balance: claimed.trans_amount } }, { session, new: true });
-      if (!wallet) throw Error("Missing wallet");
-      claimed.balance_After = wallet.balance;
-      claimed.refundConfirmed = true;
-      return claimed.save({ session });
-    });
-    if (!tx) return res.status(409).json({ msg: "Only successful transactions can be refunded once" });
+    const tx = await Transaction.findOne({ trans_Id: transactionId });
+    if (!tx) return res.status(404).json({ msg: "Transaction not found" });
+    if (tx.trans_Status === "refunded") return res.status(400).json({ msg: "Already refunded" });
+    await User.updateOne({ _id: tx.trans_By }, { $inc: { balance: tx.trans_amount } });
+    await Transaction.updateOne({ trans_Id: transactionId }, { $set: { trans_Status: "refunded", trans_profit: 0, trans_volume_ratio: 0 } });
     await notify({ title: "Refund Issued", body: `₦${tx.trans_amount} refunded to ${tx.trans_UserName}`, type: "refund", userId: tx.trans_By });
     res.status(200).json({ msg: "Transaction refunded" });
   } catch (e) {

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import DataPurchaseUpdates from './DataPurchaseUpdates'
 import { Outlet } from 'react-router-dom'
 import { MessageCircle, X } from 'lucide-react'
 import Sidebar from './Sidebar'
@@ -43,8 +42,7 @@ export default function Layout() {
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 flex flex-col min-w-0 lg:ml-64">
         <Navbar onMenuClick={() => setSidebarOpen(true)} />
-        <div data-page-scroll className="flex-1 overflow-y-auto">
-          <DataPurchaseUpdates />
+        <div className="flex-1 overflow-y-auto">
           <BroadcastBanner />
           <div className="p-4 lg:p-6">
             <Outlet />

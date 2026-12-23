@@ -44,51 +44,40 @@ const resolvePrice = (plan, user) => {
   return plan.sellingPrice;
 };
 
-const mongoose = require("mongoose");
-const settlement = require("../Utils/dataSettlement");
-const GuestOrder = require("../Models/GuestPendingOrder");
-
-// Capture the balance at the credit itself, even if another purchase intervened.
-const recordFailedPurchase = async (userId, amount, transactionId, message) => {
-  let wallet;
+const creditReferralCommission = async (user, planId, amountToCharge) => {
   try {
-    wallet = await User.findOneAndUpdate(
-      { _id: userId },
-      { $inc: { balance: amount } },
-      { new: true, projection: { balance: 1 } },
+    if (!user.referredBy) return;
+    const settings = await Settings.getSingleton();
+    const commEntry = settings.commissionPerPlan.find(
+      (c) => c.planId === planId,
     );
-  } catch {
-    // A lost acknowledgement does not establish whether the credit was applied.
-    console.error("[purchase] Wallet credit unconfirmed", transactionId);
+    if (!commEntry || !commEntry.amount) return;
+    const sponsor = await User.findOne({ userName: user.referredBy });
+    if (!sponsor) return;
+    await User.updateOne(
+      { _id: sponsor._id },
+      { $inc: { earningBalance: commEntry.amount } },
+    );
+    await User.updateOne(
+      { _id: sponsor._id, "referrals.userName": user.userName },
+      { $inc: { "referrals.$.amountEarn": commEntry.amount } },
+    );
+  } catch (e) {
+    console.error("[commission] failed:", e.message);
   }
-  if (!transactionId) return;
-  await Transaction.updateOne(
-    { trans_Id: transactionId },
-    {
-      $set: {
-        trans_Status: "failed",
-        balance_After: wallet?.balance ?? null,
-        refundConfirmed: wallet?.balance != null,
-        trans_profit: 0,
-        apiResponse: message,
-      },
-    },
-  );
 };
 
 const buyData = async (req, res) => {
-  const { userId } = req.user;
+  const { userId, userType } = req.user;
   const { plan, mobile_number, transactionPin } = req.body;
   const network = req.body.network?.toString().toUpperCase();
   if (!plan || !mobile_number || !network)
     return res.status(400).json({ msg: "All fields are required" });
 
-  const transactionId = (new Date().getFullYear() + "-DATA-" + uuid()).substring(0, 28);
-  let reserved = false;
-  const waiting = () => res.status(202).json({
-    msg: "Awaiting delivery confirmation. Do not repeat this purchase. Check transaction history.",
-    receipt: { trans_Id: transactionId, trans_Status: "processing" },
-  });
+  let amountToCharge = 0;
+  let transactionId = null;
+  let balanceDeducted = false;
+
   try {
     const user = await User.findById(userId);
     if (!user) return res.status(404).json({ msg: "User not found" });
@@ -103,63 +92,115 @@ const buyData = async (req, res) => {
     });
     if (!planInfo) return res.status(400).json({ msg: "Plan not available" });
 
-    const amountToCharge = resolvePrice(planInfo, user);
-    if (!Number.isFinite(amountToCharge) || amountToCharge <= 0)
+    amountToCharge = resolvePrice(planInfo, user);
+    if (!amountToCharge)
       return res.status(400).json({ msg: "Unable to determine price" });
     if (user.balance < amountToCharge)
       return res
         .status(400)
         .json({ msg: "Insufficient balance. Kindly fund your wallet" });
 
-    const client = await getMainPlatformClient();
-    const url = client.url.replace(/\/+$/, "");
-    if (new URL(url).protocol !== "https:") throw Error("Invalid provider configuration");
-    const guestOrderId = req.user.guestOrderId;
-    const sponsorAmount = client.commissionPerPlan.find(c => c.planId === planInfo.planId)?.amount;
-    // No provider call inside the MongoDB transaction: the driver can replay its callback.
-    const tx = await mongoose.connection.transaction(async session => {
-      const wallet = await User.findOneAndUpdate(
-        { _id: userId, balance: { $gte: amountToCharge }, isSuspended: { $ne: true } },
-        { $inc: { balance: -amountToCharge } }, { session, new: false });
-      if (!wallet) throw Error("Wallet unavailable");
-      if (guestOrderId) {
-        const bound = await GuestOrder.updateOne(
-          { _id: guestOrderId, serviceType: "data", status: "processing", localId: null },
-          { $set: { localId: transactionId, walletId: req.user.walletId,
-            linkedWallet: req.user.linkedWallet }, $unset: { expiresAt: 1 } }, { session });
-        if (!bound.modifiedCount) throw Error("Guest order already processed");
-      }
-      return generateReceipt({
-        transactionId, planNetwork: planInfo.network, status: "processing",
-        planName: planInfo.planType + " " + planInfo.planName, phoneNumber: mobile_number,
-        amountToCharge, costPrice: planInfo.costPrice || 0, balance: wallet.balance,
-        userId, userName: user.userName, type: "data", volumeRatio: parseGB(planInfo.planName),
-        session, sponsorName: user.referredBy, sponsorAmount, guestOrderId,
-      });
+    const { url, headers } = await getMainPlatformClient();
+    await User.updateOne(
+      { _id: userId },
+      { $inc: { balance: -amountToCharge } },
+    );
+    balanceDeducted = true;
+
+    transactionId = `${new Date().getFullYear()}-DATA-${uuid()}`.substring(
+      0,
+      28,
+    );
+    await generateReceipt({
+      transactionId,
+      planNetwork: planInfo.network,
+      status: "processing",
+      planName: `${planInfo.planType} ${planInfo.planName}`,
+      phoneNumber: mobile_number,
+      amountToCharge,
+      costPrice: planInfo.costPrice || 0,
+      balance: user.balance,
+      userId,
+      userName: user.userName,
+      type: "data",
+      volumeRatio: parseGB(planInfo.planName),
     });
-    reserved = true;
-    const response = await axios.post(url + "/buy/data",
-      { plan: planInfo.planId, mobile_number, network },
-      { headers: client.headers, timeout: 30000, maxRedirects: 0, validateStatus: () => true });
-    const row = response.data?.receipt;
-    await settlement.link(tx, row, url);
-    if (response.status === 202 || row.trans_Status === "processing") {
-      return res.status(202).json({ msg: "Awaiting delivery confirmation. Do not repeat this purchase.",
-        receipt: await Transaction.findOne({ trans_Id: transactionId }) });
-    }
-    if (response.status === 200 && row.trans_Status === "success") {
-      await settlement.settle(row.trans_Id, "success");
+
+    const { data: mainRes } = await axios.post(
+      `${url}/buy/data`,
+      { plan, mobile_number, network },
+      { headers },
+    );
+    const success =
+      mainRes?.receipt?.trans_Status === "success" ||
+      mainRes?.receipt?.trans_Status === "processing";
+
+    if (success) {
+      await Transaction.updateOne(
+        { trans_Id: transactionId },
+        {
+          $set: {
+            trans_Status: mainRes.receipt?.trans_Status || "success",
+            apiResponse: mainRes.msg || "",
+          },
+        },
+      );
+      creditReferralCommission(user, planInfo.planId, amountToCharge);
+      const receipt = await Transaction.findOne({ trans_Id: transactionId });
+      return res
+        .status(200)
+        .json({ msg: mainRes.msg || "Purchase successful", receipt });
     } else {
-      await settlement.verify(row.trans_Id);
+      await User.updateOne(
+        { _id: userId },
+        { $inc: { balance: amountToCharge } },
+      );
+      await Transaction.updateOne(
+        { trans_Id: transactionId },
+        {
+          $set: {
+            trans_Status: "failed",
+            balance_After: user.balance,
+            trans_profit: 0,
+            apiResponse: mainRes?.msg || "Failed",
+          },
+        },
+      );
+      await notify({
+        title: "Purchase Failed",
+        body: `Failed data purchase by ${user.userName} — ${
+          mainRes?.msg || "unknown"
+        }`,
+        type: "failed",
+        userId,
+      });
+      return res
+        .status(500)
+        .json({ msg: mainRes?.msg || "Transaction failed" });
     }
-    const receipt = await Transaction.findOne({ trans_Id: transactionId });
-    if (receipt?.trans_Status === "success") return res.status(200).json({ msg: "Data delivered", receipt });
-    if (receipt?.refundConfirmed) return res.status(400).json({ msg: "Purchase failed. Wallet refunded.", receipt });
-    return waiting();
-  } catch {
-    console.error("[data] Purchase requires review", transactionId);
-    if (reserved) return waiting();
-    return res.status(503).json({ msg: "Purchase unavailable. Check your wallet before trying again." });
+  } catch (error) {
+    console.error("[buyData]", error?.response?.data || error.message);
+    if (balanceDeducted) {
+      await User.updateOne(
+        { _id: userId },
+        { $inc: { balance: amountToCharge } },
+      ).catch(() => {});
+    }
+    if (transactionId) {
+      await Transaction.updateOne(
+        { trans_Id: transactionId },
+        {
+          $set: {
+            trans_Status: "failed",
+            trans_profit: 0,
+            apiResponse: error?.response?.data?.msg || error.message || "Error",
+          },
+        },
+      ).catch(() => {});
+    }
+    return res
+      .status(500)
+      .json({ msg: error?.response?.data?.msg || "Transaction failed" });
   }
 };
 
@@ -231,9 +272,20 @@ const buyAirtime = async (req, res) => {
         .status(200)
         .json({ msg: mainRes.msg || "Purchase successful", receipt });
     } else {
-      // Never issue a second credit if receipt persistence or notification fails.
-      balanceDeducted = false;
-      await recordFailedPurchase(userId, amountToCharge, transactionId, mainRes?.msg || "Failed");
+      await User.updateOne(
+        { _id: userId },
+        { $inc: { balance: amountToCharge } },
+      );
+      await Transaction.updateOne(
+        { trans_Id: transactionId },
+        {
+          $set: {
+            trans_Status: "failed",
+            trans_profit: 0,
+            apiResponse: mainRes?.msg || "Failed",
+          },
+        },
+      );
       await notify({
         title: "Purchase Failed",
         body: `Failed airtime purchase by ${user.userName} — ${
@@ -249,10 +301,22 @@ const buyAirtime = async (req, res) => {
   } catch (error) {
     console.error("[buyAirtime]", error?.response?.data || error.message);
     if (balanceDeducted) {
-      await recordFailedPurchase(
-        userId, amountToCharge, transactionId,
-        error?.response?.data?.msg || error.message || "Error",
-      ).catch(() => console.error("[purchase] Receipt update failed", transactionId));
+      await User.updateOne(
+        { _id: userId },
+        { $inc: { balance: amountToCharge } },
+      ).catch(() => {});
+    }
+    if (transactionId) {
+      await Transaction.updateOne(
+        { trans_Id: transactionId },
+        {
+          $set: {
+            trans_Status: "failed",
+            trans_profit: 0,
+            apiResponse: error?.response?.data?.msg || error.message || "Error",
+          },
+        },
+      ).catch(() => {});
     }
     return res
       .status(500)
