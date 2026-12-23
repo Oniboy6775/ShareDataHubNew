@@ -86,7 +86,11 @@ export default function BuyData() {
           .then(() => qc.invalidateQueries(['contacts']))
           .catch(() => {})
       }
-      setSuccessInfo({ plan: selectedPlan, phone, msg: d.msg || 'Data purchased successfully!' })
+      if (d.receipt?.trans_Status === 'processing' && d.receipt.trans_Id) {
+        qc.setQueryData(['pending-data', user._id], (ids = []) => [...ids, d.receipt.trans_Id].slice(-50))
+      }
+      qc.invalidateQueries({ queryKey: ['user-transactions'] })
+      setSuccessInfo({ pending: d.receipt?.trans_Status === 'processing', plan: selectedPlan, phone, msg: d.msg || 'Data purchased successfully!' })
       setSelectedPlan(null)
       setPhone('')
       setContactName('')
@@ -369,11 +373,12 @@ export default function BuyData() {
       <Modal open={!!successInfo} onClose={() => {}} title="" size="sm" blurBg>
         {successInfo && (
           <div className="flex flex-col items-center gap-4 py-2 text-center">
+            {successInfo.pending ? <span className="text-amber-700">Awaiting confirmation</span> : (
             <div className="h-16 w-16 rounded-full bg-green-100 flex items-center justify-center">
               <CheckCircle size={36} className="text-green-500" />
-            </div>
+            </div>)}
             <div>
-              <p className="text-lg font-bold text-gray-900">Purchase Successful!</p>
+              <p className="text-lg font-bold text-gray-900">{successInfo.pending ? 'Purchase Processing' : 'Purchase Successful!'}</p>
               <p className="text-sm text-gray-500 mt-1">{successInfo.msg}</p>
             </div>
             <div className="bg-gray-50 rounded-xl p-4 w-full text-left space-y-1.5 text-sm">

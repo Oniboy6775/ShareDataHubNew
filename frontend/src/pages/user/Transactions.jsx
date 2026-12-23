@@ -25,6 +25,7 @@ export default function Transactions() {
     queryKey: ['user-transactions', page, filters],
     queryFn: () => authService.getTransactions({ page, limit, ...filters }).then(r => r.data),
     keepPreviousData: true,
+    refetchInterval: query => query.state.data?.transactions?.some(tx => tx.trans_Status === 'processing') ? 30000 : false,
   })
 
   const setFilter = (k) => (e) => {
@@ -115,7 +116,7 @@ export default function Transactions() {
         )}
       </Card>
 
-      <TransactionDetailModal tx={detail} onClose={() => setDetail(null)} />
+      <TransactionDetailModal tx={txs.find(tx => tx.trans_Id === detail?.trans_Id) || detail} onClose={() => setDetail(null)} />
     </div>
   )
 }

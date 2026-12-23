@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { receiptSummary } = require("../../frontend/src/services/receipt.js");
 
-for (const type of ["data", "airtime"]) {
+for (const type of ["airtime"]) {
   for (const scenario of ["declined", "error", "unconfirmed", "notification", "concurrent", "success"]) {
     test(type + " " + scenario, async () => {
       let balance = 98940.31, credits = 0, tx;

@@ -174,6 +174,9 @@ const getTransactions = async (req, res) => {
   const { page = 1, limit = 20, status, type, search } = req.query;
   try {
     const query = { trans_By: req.user.userId };
+    if (typeof req.query.references === "string") {
+      query.trans_Id = { $in: req.query.references.split(",").slice(0, 50) };
+    }
     if (status) query.trans_Status = status;
     if (type) query.trans_Type = type;
     if (search) query.$or = [

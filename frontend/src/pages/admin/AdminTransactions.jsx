@@ -32,6 +32,16 @@ export default function AdminTransactions() {
     refetchInterval: 30_000,
   })
 
+  const { mutate: recheck, isPending: checking } = useMutation({
+    mutationFn: adminService.recheckTransaction,
+    onSuccess: ({ data }) => {
+      toast(data.msg)
+      setDetail(null)
+      qc.invalidateQueries({ queryKey: ['admin-transactions'] })
+    },
+    onError: err => toast.error(errMsg(err)),
+  })
+
   const { mutate: refund, isPending: refunding } = useMutation({
     mutationFn: adminService.refundTransaction,
     onSuccess: ({ data: d }) => {
@@ -157,7 +167,11 @@ export default function AdminTransactions() {
         onClose={() => setDetail(null)}
         isAdmin
         footer={
-          detail?.trans_Status === 'success' ? (
+          detail?.trans_Type === 'data' && detail.trans_Status === 'processing' ? (
+            detail.apiResponseId
+              ? <Button loading={checking} onClick={() => recheck(detail.trans_Id)}>Recheck Status</Button>
+              : <span className="text-sm text-amber-700">No provider reference. Review manually.</span>
+          ) : detail?.trans_Status === 'success' ? (
             <Button variant="danger" onClick={() => { setRefundModal(detail); setDetail(null) }}>
               Refund this transaction
             </Button>

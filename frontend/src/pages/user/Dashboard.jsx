@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../../context/AuthContext'
@@ -152,11 +152,15 @@ export default function Dashboard() {
   const { user, setUser } = useAuth()
   const theme = useTheme()
 
-  const { data: txData, isLoading } = useQuery({
-    queryKey: ['recent-transactions'],
+  const { data: profile } = useQuery({
+    queryKey: ['dashboard-profile', user._id],
     queryFn: () => authService.getProfile().then(r => r.data),
-    onSuccess: (d) => setUser(d.user),
+    staleTime: 0,
+    gcTime: 0,
   })
+  useEffect(() => {
+    if (profile?.user?._id === user._id) setUser(profile.user)
+  }, [profile, setUser, user._id])
 
   const { data: statsData } = useQuery({
     queryKey: ['user-stats'],

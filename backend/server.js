@@ -13,6 +13,7 @@ app.use(express.json());
 app.use("/api/v1/auth", require("./Routes/authRoutes"));
 app.use("/api/v1/plans", require("./Routes/planRoutes"));
 app.use("/api/v1/buy", require("./Routes/purchaseRoutes"));
+app.post("/api/v1/webhook/datareloaded", require("./Utils/dataSettlement").webhook);
 app.use("/api/v1/webhook", require("./Routes/walletRoutes"));
 app.use("/api/v1/fundwallet", require("./Routes/walletRoutes"));
 app.use("/api/v1/admin", require("./Routes/adminRoutes"));
@@ -37,6 +38,7 @@ const start = async () => {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log("DB connected");
+    require("./Utils/dataSettlement").start();
     app.listen(PORT, () =>
       console.log(`Affiliate backend running on port ${PORT}`),
     );

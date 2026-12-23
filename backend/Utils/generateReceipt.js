@@ -12,10 +12,11 @@ const generateReceipt = async ({
   userName,
   type,
   volumeRatio = 0,
-  costPrice,
+  costPrice, session, sponsorName, sponsorAmount, guestOrderId,
 }) => {
   const profit = amountToCharge - (costPrice || amountToCharge);
   const tx = new Transaction({
+    sponsorName, sponsorAmount, guestOrderId,
     trans_Id: transactionId,
     trans_By: userId,
     trans_UserName: userName,
@@ -32,7 +33,7 @@ const generateReceipt = async ({
     trans_Date: new Date(Date.now() + 60 * 60 * 1000).toLocaleString("en-NG", { timeZone: "Africa/Lagos" }),
     createdAt: Date.now(),
   });
-  return tx.save();
+  return tx.save({ session });
 };
 
 module.exports = generateReceipt;

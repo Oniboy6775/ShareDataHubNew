@@ -250,6 +250,7 @@ const processRegisteredPurchase = async (to, session, user, endpoint, payload) =
   const token = jwt.sign({ userId: user._id, userType: user.userType }, process.env.JWT_SECRET, { expiresIn: "15m" });
   try {
     const result = await apiCall("POST", endpoint, payload, token);
+    if (result?.receipt?.trans_Status === "processing") return await sendWhatsAppMessage(to, result.msg);
     const fresh = await User.findById(user._id);
     const suffix = await getBotNotification("registeredPurchaseSuccess");
     await sendWhatsAppMessage(to, `✅ ${result?.msg || "Purchase successful!"}\n\nBalance: ₦${fresh.balance.toLocaleString()}${suffix}`);

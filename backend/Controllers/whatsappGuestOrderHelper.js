@@ -19,11 +19,11 @@ const getBotWallet = async () => {
   return User.findById(cfg.botWalletUserId);
 };
 
-const getBotToken = async () => {
+const getBotToken = async (orderContext = {}) => {
   const bot = await getBotWallet();
   if (!bot) throw new Error("Bot wallet is not configured. Contact admin.");
   return jwt.sign(
-    { userId: bot._id, userType: bot.userType },
+    { userId: bot._id, userType: bot.userType, ...orderContext },
     process.env.JWT_SECRET,
     { expiresIn: "15m" },
   );
@@ -193,7 +193,9 @@ const fulfillGuestOrder = async (order, settlementAmount) => {
       await User.updateOne({ _id: botUser._id }, { $inc: { balance: credited } });
     }
 
-    const token = await getBotToken();
+    const token = await getBotToken(order.serviceType === "data" ? {
+      guestOrderId: order._id, walletId: (guest || linkedUser)._id, linkedWallet: !guest,
+    } : {});
     const result = await apiCall(
       "POST",
       ENDPOINT_BY_TYPE[order.serviceType],
@@ -201,6 +203,13 @@ const fulfillGuestOrder = async (order, settlementAmount) => {
       token,
     );
 
+    // Linked data orders are finalized with their wallet and receipt in dataSettlement.
+    if (order.serviceType === "data") {
+      if (result?.receipt?.trans_Status === "processing") {
+        await sendWhatsAppMessage(order.phoneNumber, result.msg);
+      }
+      return;
+    }
     order.status = "completed";
     order.processedAt = new Date();
     await order.save();
@@ -219,7 +228,11 @@ const fulfillGuestOrder = async (order, settlementAmount) => {
       `✅ ${result?.msg || "Purchase successful!"}\n\nBalance: ₦${freshBalance.toLocaleString()}${suffix}`,
     );
   } catch (err) {
-    console.error("[fulfillGuestOrder]", err?.response?.data || err.message);
+    if (order.serviceType === "data") {
+      // Lost internal responses must never trigger a second guest credit.
+      if (!err.response || await GuestPendingOrder.exists({ _id: order._id, localId: { $exists: true } })) return;
+    }
+    console.error("[fulfillGuestOrder] Failed");
     await _failOrder(
       order,
       guest,
