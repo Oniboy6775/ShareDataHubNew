@@ -29,8 +29,19 @@ const { getPublicTheme } = require("./Controllers/adminController");
 app.get("/api/v1/theme", getPublicTheme);
 
 const frontendDist = path.join(__dirname, "../frontend/dist");
-app.use(express.static(frontendDist));
-app.get("*", (req, res) => res.sendFile(path.join(frontendDist, "index.html")));
+app.get("/site.webmanifest", require("./Utils/appManifest"));
+app.get("/downloads/ShareDataHub.apk", (req, res) => {
+  res.type("application/vnd.android.package-archive").set("Cache-Control", "no-cache");
+  res.download(path.join(frontendDist, "downloads/ShareDataHub.apk"), "ShareDataHub.apk");
+});
+app.use(express.static(frontendDist, {
+  setHeaders(res, file) {
+    if (file.endsWith("index.html")) res.set("Cache-Control", "no-cache");
+  },
+}));
+app.get("*", (req, res) => {
+  res.set("Cache-Control", "no-cache").sendFile(path.join(frontendDist, "index.html"));
+});
 
 const PORT = process.env.PORT || 5001;
 
