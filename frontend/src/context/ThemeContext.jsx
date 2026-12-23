@@ -47,10 +47,14 @@ function buildOverrides(data) {
 
 function applyMeta(theme) {
   document.title = theme.siteName || defaultTheme.siteName;
-  if (theme.logo) {
-    let link = document.querySelector("link[rel='icon']");
-    if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link); }
-    link.href = theme.logo;
+  // Keep the browser tab and iOS home screen in sync with the configured logo.
+  for (const link of document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')) {
+    link.dataset.fallback ??= link.getAttribute("href");
+    link.href = theme.logo || link.dataset.fallback;
+    if (theme.logo) {
+      link.removeAttribute("type");
+      link.removeAttribute("sizes");
+    }
   }
 }
 
@@ -58,6 +62,7 @@ export function ThemeProvider({ children }) {
   const [theme, setTheme] = useState(defaultTheme);
 
   useEffect(() => {
+    applyMeta(defaultTheme);
     api
       .get("/theme")
       .then(({ data }) => {
